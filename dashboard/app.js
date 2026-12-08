@@ -185,6 +185,72 @@
     });
   }
 
+  // The chain strip: where the board's implied value sits, by each protocol's primary chain.
+  // It reads the same rows the table shows, so the strip and the board can never disagree.
+  // A protocol counts once, under its first chain; the strip keeps the five chains whose
+  // protocols add up to the most implied value, so a reader sees at a glance which chain
+  // the radar's value is concentrated on.
+  function topChains(limit) {
+    var byChain = {};
+    DATA.rows.forEach(function (r) {
+      var chain = (r.chains && r.chains.length > 0) ? r.chains[0] : 'Unnamed chain';
+      var entry = byChain[chain];
+      if (!entry) {
+        entry = { chain: chain, count: 0, total: 0 };
+        byChain[chain] = entry;
+      }
+      entry.count += 1;
+      entry.total += r.implied_value_usd || 0;
+    });
+    return Object.keys(byChain).map(function (key) { return byChain[key]; })
+      .sort(function (a, b) { return b.total - a.total; })
+      .slice(0, limit);
+  }
+
+  function chainStrip() {
+    var items = topChains(5).map(function (c) {
+      var label = c.count + ' protocol' + (c.count === 1 ? '' : 's') + ' · ' + fmtUsd(c.total);
+      return el('span', { class: 'chain-chip' }, el('b', { text: c.chain }), el('span', { text: ' ' + label }));
+    });
+    return el('div', { class: 'chain-strip', role: 'group', 'aria-label': 'Implied value by chain' },
+      el('span', { class: 'chain-strip-label', text: 'Value by chain' }),
+      items
+    );
+  }
+
+  // CSV export: the filtered board as a spreadsheet, with whole-dollar figures so a reader
+  // can sort and sum it. The file is built in the page and downloaded as a blob; no network.
+  // A field is quoted when it holds a comma, a quote or a newline, and quotes are doubled.
+  function csvCell(value) {
+    var s = String(value === null || value === undefined ? '' : value);
+    if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  function exportCsv() {
+    var lines = ['rank,protocol,category,chain,tvl_usd,implied_value_usd'];
+    sortedRows(rows()).forEach(function (r) {
+      var chain = (r.chains && r.chains.length > 0) ? r.chains[0] : '';
+      lines.push([
+        r.rank,
+        csvCell(r.name),
+        csvCell(r.category || 'Other'),
+        csvCell(chain),
+        r.tvl_usd,
+        r.implied_value_usd
+      ].join(','));
+    });
+    var blob = new Blob([lines.join('\n') + '\n'], { type: 'text/csv;charset=utf-8' });
+    var url = URL.createObjectURL(blob);
+    var link = document.createElement('a');
+    link.href = url;
+    link.download = 'token-radar.csv';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
   function header() {
     return el('header', { class: 'top' },
       el('div', { class: 'brand' }, el('span', { class: 'mark' }), el('span', { class: 'brand-name', text: 'Token Radar' })),
@@ -238,6 +304,7 @@
       el('div', { class: 'field' }, el('label', { for: 'chain', text: 'Chain' }), chainSelect),
       el('label', { class: 'field check', for: 'watchlist' }, wl, el('span', { text: 'Watchlist only' })),
       el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Token status' }), el('div', { class: 'tabs' }, pre, live)),
+      state.tab === 'pre-token' ? el('div', { class: 'field' }, el('span', { class: 'sub', text: 'Download' }), el('button', { type: 'button', class: 'button export', text: 'Export CSV', disabled: rows().length === 0 ? 'disabled' : null, onclick: exportCsv })) : null,
       el('span', { class: 'count', text: state.tab === 'pre-token' ? rows().length + ' rows shown' : DATA.live.length + ' live-token protocols' })
     );
   }
@@ -401,6 +468,7 @@
     var shell = el('div', { class: 'shell' });
     shell.appendChild(header());
     shell.appendChild(lede());
+    if (state.tab === 'pre-token') shell.appendChild(chainStrip());
     shell.appendChild(controls());
     shell.appendChild(state.tab === 'pre-token' ? boardTable() : liveTable());
     if (state.tab === 'pre-token') shell.appendChild(modelPanel());
